@@ -1,0 +1,16 @@
+{
+  "name": "ember-shores-net-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Persistent public-room relay for Ember Shores multiplayer. Deploy anywhere Node runs (Render, Fly.io, Railway, a VPS, Docker).",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

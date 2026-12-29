@@ -1,0 +1,95 @@
+# BREAKWATER — PHOTO-REAL GRAPHICS OVERHAUL (MASTER PROMPT)
+
+## Mission
+Make Sunport look drastically more realistic — an AAA-grade open-world driving city — without changing gameplay, UI structure, or adding any npm dependencies. Everything must be built with the three.js 0.180 already installed (shaders, post-processing passes from three/examples/jsm are allowed since they ship with the package) and plain WebGL. The city geometry is low-poly and stylized; your job is to make it read as real. Low poly does NOT mean flat — see the realism pillars below.
+
+## Hard constraints
+- No new packages. Three.js core + its bundled examples/jsm only. TypeScript strict, verbatimModuleSyntax.
+- Do not rename or remove any existing DOM ids or wiring in index.html / src/ui (pause menu, chart, jobs, saves all depend on them).
+- `npm run typecheck` and `npm run build` must stay clean.
+- Target 60fps at 1080p on a mid-range GPU. Every new effect must respect the existing quality control (Auto/Low/Med/High) — wire each effect into it so Low disables the expensive ones.
+- No per-frame allocations in the render loop; reuse vectors/materials.
+- Verify visually: boot the build in a headless browser, capture screenshots at noon, dusk, night, and rain from the same camera poses, and compare before/after. Report honestly anything unverified.
+
+## The core truth: what makes low-poly look realistic
+Realism is 10% geometry and 90% light. Silhouettes, specular response, shadow softness, atmospheric depth, and color science are what the eye actually judges. A chamfered box with clearcoat paint, IBL, soft shadows, ACES tone mapping and bloom looks like a real car part; the same box with flat colors and a directional light looks like a toy. Prioritize in this order: tone mapping → lighting/IBL → shadows → material detail (normal/roughness) → post stack → atmosphere → geometry edge work.
+
+## Pillar 1 — Light and color science (biggest bang for buck)
+- Renderer: `toneMapping = ACESFilmicToneMapping`, tuned `toneMappingExposure` per time-of-day; `outputColorSpace = SRGBColorSpace`. Ensure all authored colors are converted correctly (sRGB textures, linear working space).
+- Physically-plausible light rig: sun as a directional light whose color AND intensity follow a day curve (warm low-angle dawn/dusk ~3500K, neutral noon ~6500K, moonlight blue low-intensity night). Never pure white light, never pure black shadow — shadow fill comes from ambient.
+- Image-based ambient: build a procedural gradient environment map (sky dome → PMREM) so every metal/glossy surface reflects the sky color; update it when time/weather changes. This single change kills the "flat toy" look.
+- Hemisphere light (sky color above, ground bounce below with a warm asphalt tint) as a cheap IBL supplement.
+
+## Pillar 2 — Shadows
+- One main shadow map, PCFSoft, sized by quality tier (1024/2048/4096), tightly fitted to the camera frustum near the player (sliding or cascaded — even 2 cascades is fine).
+- Tune normalBias/bias to kill acne and peter-panning; fade shadows out at distance instead of a hard edge.
+- Contact shadows: every vehicle and pedestrian gets a soft blob/ground-decal shadow directly under it — the #1 "is it glued to the road?" fix. Scale and darken it by height above ground.
+- Self-shadowing on buildings; window recesses should visibly darken.
+
+## Pillar 3 — Materials (make flat surfaces look manufactured)
+- Convert all key materials to MeshStandardMaterial/MeshPhysicalMaterial with per-surface roughness/metalness — nothing uniform: paint ~0.35 rough, asphalt ~0.9, glass dark + clearcoat, rubber tires ~1.0 rough, chrome 0.15 metal.
+- Procedural detail textures generated once into CanvasTextures (no downloads): asphalt with aggregate noise + normal map, concrete with blotching, brick, stucco, road paint with worn edges, dirt/sand grain. Generate normal + roughness maps from the same noise (height → Sobel → normal).
+- Clearcoat on car bodies (MeshPhysicalMaterial `clearcoat:1, clearcoatRoughness:0.06`) — wet-paint specular is what reads as "car".
+- Weathering: subtle dirt gradient toward the bottom of walls and wheel arches of cars, grime on sidewalks near curbs, oil tint on garage floors. Vertex-color or gradient-mask driven, not heavy textures.
+- Bevel everything that matters: add chamfers/rounded edges to cars, street furniture, boxes — a 2px highlight along an edge is worth 10 extra texture layers. Use small-radius chamfer or a bevel pass on key meshes only.
+
+## Pillar 4 — Post-processing stack (three.js EffectComposer from examples/jsm)
+Order: RenderPass → (optional SSR/reflection pass) → bloom → tone mapping → grading → vignette/grain → FXAA/SMAA.
+- Bloom: threshold high, radius small, strength ~0.35 — only emissives (headlights, signs, sun) should bloom.
+- Anti-aliasing: SMAA if affordable, else FXAA; Low tier: none + reduced internal resolution.
+- Color grading: a cheap filmic curve + slight teal-shadow/orange-highlight split; desaturate shadows a touch. Consistent LUT-like look across the whole game.
+- Vignette very subtle (0.15), film grain at 1.5–3% only in dark scenes.
+- Motion feel: camera-velocity motion blur (cheap radial/directional blur pass scaled by speed) and a subtle speed-based FOV stretch while driving — sells speed more than any model detail.
+- Dithering in the sky shader to kill gradient banding.
+
+## Pillar 5 — Sky and atmosphere
+- Replace any flat sky with a sky-dome shader (Preetham/hosek-style simplified sun-scattering, or three's Sky from examples/jsm) driven by the same sun angle; matches fog color automatically.
+- Exponential height fog: color tied to time-of-day (warm haze at dusk), density low — buildings 300m+ away should desaturate and lift toward the sky. Depth cue = scale = realism.
+- Sun disk + light shaft feel via bloom; optional god-ray streak on the post pass at low cost.
+
+## Pillar 6 — Water (this game has beaches — make them real)
+- Animated dual-scrolling normal map (procedural gerstner-ish waves at small amplitude) on the sea surface.
+- Fresnel-weighted sky reflection (env map sampling along the reflected vector — no SSR needed), sun glint sparkle lobe.
+- Foam: along shoreline (depth fade mask), behind boats/surfer wake; whitecaps at high wind/rain.
+- Depth-based color: shallow turquoise → deep navy, driven by a cheap depth proxy (distance to shore mask baked once).
+
+## Pillar 7 — Rain and wetness (wire into existing weather control)
+- Rain: instanced streak quads around the camera, wind-slanted, with splash flickers on ground (small expanding ring decals or animated alpha on road material).
+- Wet look: on rain toggle, drop roughness of roads/sidewalks toward 0.15–0.25 and boost env-map reflection — wet asphalt reflecting city lights is the single most cinematic realism win. Fade back when weather clears.
+- Puddles: static roughness/normal mask on low spots; reflect emissives at night.
+- Windshield/cockpit: droplets + slight blur on the glass when in first person in rain.
+
+## Pillar 8 — Night life
+- Streetlights and shop signs: emissive materials + a fake light pool projected on the ground (additive decal quad) — do NOT add dozens of real point lights; bake the glow.
+- Vehicle headlights: emissive lamp quads + a subtle additive cone/volumetric streak in rain/fog; taillights glow on brake.
+- Windows: baked emissive window textures with per-building random on/off pattern, slowly varying; a few flicker.
+- Neon signs bloom hard; overall exposure drops but ambient keeps a blue moonlight floor.
+
+## Pillar 9 — Characters and cars (the moving stuff)
+- Pedestrians: warm skin tint (fake SSS via slight red rim), softer wrap lighting if shader-customizable, varied palette, contact shadow blobs, and ensure walk animation feet plant (no moonwalk sliding).
+- Cars: paint clearcoat + metallic flakes (tiny noise in roughness), dark tire rubber, glass that reflects sky at an angle and shows interior straight-on, readable plates, brake-light emissive logic tied to actual braking, indicator flashes.
+- Bike/surfboard: same PBR pass — rubber grip, wax texture on board.
+
+## Pillar 10 — Consistency rules (what separates real from "AI slop")
+- Real-world scale everywhere: door heights ~2m, lane widths ~3.5m, car lengths 4–5m — lighting and shadow realism collapse at wrong scale.
+- One palette logic: desaturated concrete/asphalt neutrals, saturated accents only where real ones exist (signs, cars, buoys). No rainbow city.
+- Every surface gets a roughness story (clean/worn/dirty); nothing is uniform.
+- Effects are subtle and layered, not one dramatic filter. If a screenshot looks like a shader pack demo, dial it back 30%.
+
+## Performance budget
+- Textures: procedural CanvasTextures generated once at boot (256–512px, mipmapped), cached and reused across materials — no per-frame canvas work.
+- Shadow map: one; cascades ≤2; Low tier → no dynamic shadows, blobs only.
+- Post: bloom + AA + grading ≈ 2–3 passes max at full res; grain/vignette can share one pass.
+- Instancing for streetlights, signs, palm trunks/fronds, fence posts, parked cars.
+- Frustum + distance culling for props; LOD swap beyond ~150m to flat billboards/simple boxes.
+- Quality tiers: Low = sky+fog+ACES+blobs only; Med = +1024 shadows+IBL+AA; High = +bloom+grading+SSR-lite reflections+4096 shadows.
+
+## Deliverables and acceptance
+1. Renderer foundation PR: tone mapping, day/night light rig, env map, sky dome, fog, shadow upgrade, quality wiring.
+2. Materials PR: PBR conversion + procedural texture atlas generation + bevel pass on hero assets (player car, bikes).
+3. Post stack PR: composer, bloom, AA, grading, vignette/grain, speed blur.
+4. Weather + night PR: rain system, wetness response, emissive night life, head/taillights.
+5. Water PR: sea shader with fresnel reflections, foam, depth color.
+6. For each PR: before/after screenshots at identical camera poses (noon, dusk, night, rain), fps delta measured in the same scene, typecheck+build clean, zero UI/gameplay regressions (pause menu, chart, jobs still work).
+
+Work through the pillars in the stated priority order — each step must land and be verified before the next begins. When something can't be done well (e.g. real SSR at this budget), implement the cheap approximation and say so plainly instead of faking it with a screenshot trick.

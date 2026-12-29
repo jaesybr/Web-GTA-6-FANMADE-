@@ -1,0 +1,13 @@
+# Render blueprint for the public multiplayer server.
+# Repo → New → Blueprint in Render, or create a Web Service manually with:
+#   root directory: server · runtime: Node · build: npm install · start: node server.mjs
+# The free plan sleeps when idle; the first player wakes it (~30-60 s).
+services:
+  - type: web
+    name: ember-shores-net
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm install
+    startCommand: node server.mjs
+    healthCheckPath: /health
